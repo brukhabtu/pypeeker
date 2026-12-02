@@ -4,6 +4,7 @@ The implementation is split across topical modules in this package:
 
 * :mod:`pypeeker.binder.scopes` — function/class/lambda/comprehension
 * :mod:`pypeeker.binder.assignments` — assignment, walrus, for/with/except
+* :mod:`pypeeker.binder.patterns` — match statements and case patterns
 * :mod:`pypeeker.binder.imports` — import statements, global/nonlocal
 * :mod:`pypeeker.binder.references` — identifier/call/attribute uses
 * :mod:`pypeeker.binder.helpers` — pure utility functions (no state)
@@ -39,6 +40,7 @@ from pypeeker.binder.imports import (
     visit_import_statement,
     visit_nonlocal_statement,
 )
+from pypeeker.binder.patterns import visit_match_statement
 from pypeeker.binder.references import (
     visit_attribute,
     visit_call,
@@ -254,6 +256,8 @@ def visit_node(state: BinderState, node: Node) -> None:
         visit_with_statement(state, node)
     elif node_type == "except_clause":
         visit_except_clause(state, node)
+    elif node_type == "match_statement":
+        visit_match_statement(state, node)
     elif node_type == "import_statement":
         visit_import_statement(state, node)
     elif node_type in ("import_from_statement", "future_import_statement"):

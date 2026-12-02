@@ -334,6 +334,43 @@ def _emit_attribute_reference(
     )
 
 
+def emit_dotted_name_reference(state: BinderState, node: Node) -> None:
+    """Record the references for a ``dotted_name`` read inside a ``case`` pattern.
+
+    tree-sitter-python writes a value pattern (``case Color.RED:``) and the
+    class of a class pattern (``case mod.Point():``) as a ``dotted_name``, not
+    an ``attribute`` chain, so the expression path never sees them. This emits
+    the shape ``Color.RED`` has as an expression: a READ of the root name, then
+    one ``<unresolved>.<part>`` attribute reference per later part, each
+    carrying the root's symbol id and the chain of names before it.
+    """
+    parts = [child for child in node.children if child.type == "identifier"]
+    if not parts:
+        return
+    root = parts[0]
+    root_name = root.text.decode("utf-8")
+    state.references.append(
+        _make_name_reference(state, root_name, ReferenceKind.READ, root)
+    )
+    resolved_root = state.scope_stack.resolve(root_name)
+    root_id = resolved_root.symbol_id if resolved_root else None
+    chain = [root_name]
+    for part in parts[1:]:
+        state.references.append(
+            Reference(
+                symbol_id=unresolved_attr_id(part.text.decode("utf-8")),
+                kind=ReferenceKind.READ,
+                location=make_location(state.file_path, part),
+                in_scope_id=state.scope_stack.current_scope.scope_id,
+                resolved=False,
+                is_attribute_access=True,
+                receiver_root_symbol_id=root_id,
+                receiver_chain=list(chain),
+            )
+        )
+        chain.append(part.text.decode("utf-8"))
+
+
 def _receiver_metadata(
     state: BinderState, attr_node: Node
 ) -> tuple[str | None, list[str] | None]:
