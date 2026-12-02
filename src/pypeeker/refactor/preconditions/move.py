@@ -563,48 +563,6 @@ def _enclosing_scope(node: Node, root: Node) -> Node:
     return root
 
 
-def _case_capture_identifiers(node: Node) -> list[Node]:
-    """Every identifier a ``case`` pattern *binds*, skipping the ones it reads.
-
-    A ``case_pattern`` subtree mixes the two freely. A single-segment
-    ``dotted_name`` is a capture (``case a:``) unless it sits directly under
-    a ``class_pattern``, where it is the class being matched (``case str():``
-    reads ``str``); a multi-segment one is a value pattern (``case a.B:``
-    reads ``a``) and binds nothing. ``as_pattern``'s trailing bare
-    identifier binds (``case str() as a:``), ``splat_pattern``'s identifier
-    binds (``case [*rest]:``, ``case {**rest}:``), and ``keyword_pattern``'s
-    leading identifier is the *keyword* (``case Point(x=e):`` binds ``e``,
-    not ``x``), so only its remaining children are searched.
-    """
-    found: list[Node] = []
-    stack = [node]
-    while stack:
-        current = stack.pop()
-        if current.type == "dotted_name":
-            segments = [c for c in current.children if c.type == "identifier"]
-            parent = current.parent
-            if len(segments) == 1 and (
-                parent is None or parent.type != "class_pattern"
-            ):
-                found.append(segments[0])
-            continue
-        if current.type == "as_pattern":
-            for child in current.children:
-                if child.type == "identifier":
-                    found.append(child)
-                else:
-                    stack.append(child)
-            continue
-        if current.type == "keyword_pattern":
-            stack.extend(current.children[1:])
-            continue
-        if current.type == "splat_pattern":
-            found.extend(c for c in current.children if c.type == "identifier")
-            continue
-        stack.extend(current.children)
-    return found
-
-
 def _unpacking_identifiers(node: Node) -> list[Node]:
     """Every identifier an ``as``-target binds, descending only through unpacking.
 
@@ -631,18 +589,19 @@ def _binder_blind_bindings(root: Node, line_offset: int) -> dict[str, list[_Regi
     left this bare name unresolved" as "this name is not bound locally".
     That premise holds for every binding form the binder walks — parameters,
     assignments, ``for``/``with``/``except`` targets, comprehensions,
-    nested ``def``/``class``, and (since ``binder/scopes.py`` declares
-    ``TYPE_PARAMETER`` symbols) PEP 695 type parameters — and fails for
-    exactly two it does not: ``match``/``case`` capture patterns and an
-    ``as``-target that unpacks (``with cm as (a, b)``). Left unpatched, a
-    body whose local ``a`` comes from one of those gets an ``import a.b``
-    it never needed — a fresh ``ImportError`` cycle when ``a.b`` imports
-    the destination — or a spurious ``carried-imports-unconditional``
-    refusal when the source's import is guarded.
+    nested ``def``/``class``, PEP 695 type parameters (declared as
+    ``TYPE_PARAMETER`` symbols by ``binder/scopes.py``) and ``match``/``case``
+    captures (declared by ``binder/patterns.py``) — and fails for exactly
+    one it does not: an ``as``-target that unpacks (``with cm as (a, b)``).
+    Left unpatched, a body whose local ``a`` comes from it gets an
+    ``import a.b`` it never needed — a fresh ``ImportError`` cycle when
+    ``a.b`` imports the destination — or a spurious
+    ``carried-imports-unconditional`` refusal when the source's import is
+    guarded.
 
     Each name maps to the *regions* it is live in, not to a bare flag: a
-    capture inside a nested ``def`` must not suppress the enclosing body's
-    genuine use of the same root. Both forms are function-scoped, so the
+    binding inside a nested ``def`` must not suppress the enclosing body's
+    genuine use of the same root. The form is function-scoped, so the
     region is the nearest enclosing ``def``/``class``/``lambda`` (``root``
     itself when there is none). Only ``identifier`` tokens are decoded,
     which cannot lex non-UTF-8 (architecture.md → "Raw-decode sweep").
@@ -656,13 +615,7 @@ def _binder_blind_bindings(root: Node, line_offset: int) -> dict[str, list[_Regi
     stack = [root]
     while stack:
         node = stack.pop()
-        if node.type == "case_clause":
-            scope = _enclosing_scope(node, root)
-            for child in node.children:
-                if child.type == "case_pattern":
-                    for identifier in _case_capture_identifiers(child):
-                        record(identifier, scope)
-        elif node.type == "as_pattern_target":
+        if node.type == "as_pattern_target":
             scope = _enclosing_scope(node, root)
             for identifier in _unpacking_identifiers(node):
                 record(identifier, scope)
@@ -792,16 +745,16 @@ class MovedBodyClosed(Precondition):
     root reaches tier 2 no more than tier 1: ``roots`` is fed only by
     *unresolved* bare references, and a shadowed ``a`` resolves.
 
-    **Except in the two binding forms the binder records no symbol for**
-    — ``match``/``case`` captures and an unpacking ``as``-target — where a
-    locally bound ``a`` does *not* resolve, so "unresolved" alone would
-    readmit exactly the spurious carry and spurious refusal the previous
-    paragraph rules out. :func:`_binder_blind_bindings` closes that by
-    scanning the parsed definition for those two forms and the region each
-    is live in; both tiers consult it before treating a bare root as a
-    dotted import's. (PEP 695 type parameters used to be a third such form;
-    the binder now declares them as ``TYPE_PARAMETER`` symbols, so a
-    type-parameter root resolves and never reaches either tier.)
+    **Except in the one binding form the binder records no symbol for**
+    — an unpacking ``as``-target — where a locally bound ``a`` does *not*
+    resolve, so "unresolved" alone would readmit exactly the spurious carry
+    and spurious refusal the previous paragraph rules out.
+    :func:`_binder_blind_bindings` closes that by scanning the parsed
+    definition for that form and the region each binding is live in; both
+    tiers consult it before treating a bare root as a dotted import's. (PEP
+    695 type parameters and ``match``/``case`` captures used to be two more
+    such forms; the binder now declares both, so their roots resolve and
+    never reach either tier.)
 
     With the fallback, there is no undecidable residue left to add a new
     precondition for: every root the body spells is either bound by
